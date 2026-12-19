@@ -42,7 +42,7 @@ dependabot bumps. From it the image takes:
 | `/usr/local/lib/agent-guards/` | same path (guards, `commits.py`, `fleet/known_hosts.py`) |
 | `/usr/local/bin/pr-wait` | same path |
 | `/usr/local/share/agent-guards/codex/hooks.json` | `/etc/codex/hooks.json` |
-| `/usr/local/share/agent-guards/codex/AGENTS.md` | `~/.codex/AGENTS.md` |
+| `/usr/local/share/agent-guards/codex/AGENTS.md` | same path, copied to `~/.codex/AGENTS.md` at each start |
 
 `/etc/codex` is Codex's system config layer, which it treats as managed, so the
 hooks run without the per-user `/hooks` trust review. Codex sends file edits as
@@ -61,16 +61,16 @@ directory it was started in, which the guards use as the session's repo.
 - `cli_auth_credentials_store = "file"`, `check_for_update_on_startup = false`.
 
 Codex trusts a project only by its exact directory or git root, so the
-entrypoint writes `~/.codex/config.toml` marking `AGENT_PROJECT_DIR` and its git
-root trusted for that session.
+entrypoint adds `AGENT_PROJECT_DIR` and its git root to `~/.codex/config.toml`
+as trusted projects, once each.
 
 ## Login
 
-Codex replaces `auth.json` by writing a temp file and renaming it over the old
-one, which fails on a single-file bind mount. It follows a symlink to the real
-file first, so `run.sh` mounts the directory `~/.codex-auth` read-write and the
-entrypoint links `~/.codex/auth.json` into it. Nothing else under `~/.codex`
-reaches the host.
+`run.sh` mounts the identity's whole `~/.codex` read-write, as a native install
+keeps it. Codex deletes `auth.json` before a ChatGPT login and writes it anew,
+so a single-file mount or a symlink to a file elsewhere does not keep the
+login. A login left in an older `~/.codex-auth` is moved into `~/.codex` and
+that directory removed.
 
 Each identity on each host keeps its own login, for the same reason as the
 claude container's credentials: the refresh token rotates, so two containers

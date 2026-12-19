@@ -12,7 +12,7 @@ IMAGE="${1:-codex:smoke}"
 OUT="${REPO}/test/out"
 mkdir -p "${OUT}/dist" "${OUT}/proj"
 
-step() { printf '[%d/%d] %s\n' "$1" 7 "$2" >&2; }
+step() { printf '[%d/%d] %s\n' "$1" 8 "$2" >&2; }
 
 step 1 "resolve the latest codex release"
 TRIPLE=x86_64-unknown-linux-musl
@@ -54,10 +54,10 @@ test -x /usr/local/lib/agent-guards/wait_guard.py
 test -f /usr/local/lib/agent-guards/commits.py
 jq -e ".hooks.PreToolUse | length > 0" /etc/codex/hooks.json >/dev/null
 jq -e "[.hooks.PreToolUse[].matcher] | index(\"apply_patch\")" /etc/codex/hooks.json >/dev/null
-grep -q "never work in main" ~/.codex/AGENTS.md
+grep -q "never work in main" /usr/local/share/agent-guards/codex/AGENTS.md
 '
 
-step 5 "deny a commit of unformatted Python through the codex hook config"
+step 5 "deny a commit of unformatted Python through the codex hooks and the git hook"
 docker run --rm --entrypoint bash "${IMAGE}" -c '
 set -e
 cd "$(mktemp -d)" && git init -q && git config user.email t@t && git config user.name t
@@ -73,6 +73,9 @@ for hook in ${cmd}; do
     fi
 done
 test "${denied}" = 1
+! git commit -qm x 2>/dev/null
+black -q a.py 2>/dev/null || printf "x = 1\n" > a.py
+git add a.py && git commit -qm x
 '
 
 step 6 "codex doctor loads the config and hooks"
@@ -87,4 +90,23 @@ docker run --rm -e "AGENT_PROJECT_DIR=/proj" -v "${OUT}/proj:/proj" -w /proj \
     "${IMAGE}" debug prompt-input hi >"${OUT}/prompt.json"
 grep -q "never work in main" "${OUT}/prompt.json"
 grep -q "PROJECT-CLAUDE-MARKER" "${OUT}/prompt.json"
+
+step 8 "a login in the mounted ~/.codex survives fresh containers, logout and re-login"
+CODEX_HOME_DIR="${OUT}/codex-home"
+rm -rf "${CODEX_HOME_DIR}" && mkdir -p "${CODEX_HOME_DIR}"
+codex_run() {
+    docker run --rm -i -e AGENT_PROJECT_DIR=/proj -v "${OUT}/proj:/proj" -w /proj \
+        -v "${CODEX_HOME_DIR}:/home/claude/.codex" "${IMAGE}" "$@"
+}
+echo sk-smoke | codex_run login --with-api-key >/dev/null
+codex_run login status >/dev/null
+codex_run logout >/dev/null
+if codex_run login status >/dev/null 2>&1; then
+    echo "smoke: still logged in after logout" >&2
+    exit 1
+fi
+echo sk-smoke | codex_run login --with-api-key >/dev/null
+codex_run login status >/dev/null
+test -f "${CODEX_HOME_DIR}/auth.json" && test ! -L "${CODEX_HOME_DIR}/auth.json"
+grep -q "never work in main" "${CODEX_HOME_DIR}/AGENTS.md"
 echo "smoke: ok" >&2

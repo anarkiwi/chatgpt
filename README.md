@@ -17,8 +17,8 @@ Must be run as one of the agent identities in `CHATGPT_USERS` (default
 latest `codex` release, fetched once for the fleet into
 `/scratch/tmp/codex-dist` and verified against its published sha256, as that
 user with `/scratch`, `~/.ssh` (ro), `~/.config/gh` and `~/.gitconfig` (ro)
-mounted. The ChatGPT login in `~/.codex-auth` is the only read-write host state
-in the identity's home; sessions, history and memories are discarded on exit.
+mounted, and the identity's `~/.codex` (ChatGPT login, sessions, history)
+read-write.
 Commands run without Codex's sandbox or approval prompts: the container, the
 docker socket proxy and the PreToolUse guards are the boundary. Host extras
 (`--privileged`, `--gpus`, a CUDA base image) are opt-in via
