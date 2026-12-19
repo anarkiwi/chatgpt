@@ -1,0 +1,16 @@
+# System config layer (/etc/codex/config.toml). The container is the sandbox:
+# Codex's own Linux sandbox cannot nest inside it, so commands run unsandboxed
+# without approval prompts, guarded by the hooks in /etc/codex/hooks.json and
+# the docker proxy.
+sandbox_mode = "danger-full-access"
+approval_policy = "never"
+
+# Repositories that carry only a CLAUDE.md still give Codex their directives.
+project_doc_fallback_filenames = ["CLAUDE.md"]
+
+# The login is a plain file under ~/.codex-auth (see entrypoint.sh): there is
+# no keyring in the container.
+cli_auth_credentials_store = "file"
+
+# The image pins the binary; run.sh rebuilds on each new release.
+check_for_update_on_startup = false
