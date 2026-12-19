@@ -13,7 +13,7 @@
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
 
-FROM ghcr.io/anarkiwi/agent-guards:0.3.0 AS guards
+FROM ghcr.io/anarkiwi/agent-guards:0.4.0 AS guards
 
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE}
