@@ -1,0 +1,83 @@
+# Container
+
+`run.sh` builds `Dockerfile.codex` and runs the Codex CLI in a container that
+is the invoking identity, with the same docker proxy, ssh host-key handling,
+`/tmp` mount, venv, device setup, resource caps and per-host config as the
+[claude](https://github.com/anarkiwi/claude) container; its
+`docs/container.md` covers those in full. This page covers what differs.
+
+## Codex binary
+
+`run.sh` asks the GitHub API for the latest `openai/codex` release and its
+`codex-<arch>-unknown-linux-musl.tar.gz` asset, whose `digest` is the sha256
+the download is checked against. The binary is cached under
+
+    /scratch/tmp/codex-dist/<triple>/<version>/codex
+
+staged in a dot-directory and renamed into place only once verified, under an
+`flock`, keeping the newest five. If the API is unreachable the newest cached
+version is used. The directory is passed to the build as the `codex-dist`
+context and copied to `/usr/local/bin/codex`.
+
+## Shared guards and directives
+
+The `guards` stage is `ghcr.io/anarkiwi/agent-guards:<version>`, which
+dependabot bumps. From it the image takes:
+
+| Source in agent-guards | Installed at |
+| --- | --- |
+| `/usr/local/lib/agent-guards/` | same path (guards, `commits.py`, `fleet/known_hosts.py`) |
+| `/usr/local/bin/pr-wait` | same path |
+| `/usr/local/share/agent-guards/codex/hooks.json` | `/etc/codex/hooks.json` |
+| `/usr/local/share/agent-guards/codex/AGENTS.md` | `~/.codex/AGENTS.md` |
+
+`/etc/codex` is Codex's system config layer, which it treats as managed, so the
+hooks run without the per-user `/hooks` trust review. Codex sends file edits as
+`apply_patch` with the patch text in `tool_input.command`; the guards parse it.
+Codex sets no `CLAUDE_PROJECT_DIR`, so `run.sh` passes `AGENT_PROJECT_DIR`, the
+directory it was started in, which the guards use as the session's repo.
+
+## Config
+
+`codex-config.toml` is installed as `/etc/codex/config.toml`:
+
+- `sandbox_mode = "danger-full-access"`, `approval_policy = "never"`: Codex's
+  own Linux sandbox cannot nest inside the container, which is the boundary.
+- `project_doc_fallback_filenames = ["CLAUDE.md"]`: a repo with only a
+  `CLAUDE.md` still gives Codex its directives.
+- `cli_auth_credentials_store = "file"`, `check_for_update_on_startup = false`.
+
+Codex trusts a project only by its exact directory or git root, so the
+entrypoint writes `~/.codex/config.toml` marking `AGENT_PROJECT_DIR` and its git
+root trusted for that session.
+
+## Login
+
+Codex replaces `auth.json` by writing a temp file and renaming it over the old
+one, which fails on a single-file bind mount. It follows a symlink to the real
+file first, so `run.sh` mounts the directory `~/.codex-auth` read-write and the
+entrypoint links `~/.codex/auth.json` into it. Nothing else under `~/.codex`
+reaches the host.
+
+Each identity on each host keeps its own login, for the same reason as the
+claude container's credentials: the refresh token rotates, so two containers
+sharing one file invalidate each other. Log in once with
+
+    ./run.sh login --device-auth
+
+which needs device code login enabled in the ChatGPT account's security
+settings.
+
+## Smoke test
+
+`test/smoke.sh` fetches and verifies the latest release, builds the image, and
+checks without a login that the guards and hook config are installed, that a
+`Bash` hook payload committing unformatted Python is denied, that
+`codex doctor` loads the config, and that `codex debug prompt-input` shows the
+model the global `AGENTS.md` and a project's `CLAUDE.md`. Its downloads and
+reports go to `test/out/` (gitignored). CI runs it.
+
+To test an unreleased agent-guards, build it locally and pass it in place of
+the pinned release:
+
+    AGENT_GUARDS_IMAGE=agent-guards:dev test/smoke.sh

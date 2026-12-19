@@ -1,0 +1,4 @@
+# The build context is an allowlist of what Dockerfile.codex COPYs.
+*
+!entrypoint.sh
+!codex-config.toml
