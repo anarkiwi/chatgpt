@@ -6,25 +6,28 @@ set -euo pipefail
 # profile.d umask never runs: set it here so writes stay group-writable.
 umask 002
 
-# Codex replaces auth.json by writing a temp file beside it and renaming it
-# over the old one, which a single-file bind mount cannot take. It follows a
-# symlink to the real file first, so the link below sends every write into the
-# mounted ~/.codex-auth directory and nothing else under ~/.codex persists.
-AUTH_DIR="${HOME}/.codex-auth"
-ln -sfn "${AUTH_DIR}/auth.json" "${HOME}/.codex/auth.json"
+# ~/.codex is the identity's own, mounted from the host: Codex creates, renames
+# and deletes files there (auth.json among them), so only the whole directory
+# persists reliably. The global AGENTS.md is the image's, refreshed each start.
+CODEX_DIR="${HOME}/.codex"
+install -m 0644 /usr/local/share/agent-guards/codex/AGENTS.md "${CODEX_DIR}/AGENTS.md"
 
 # Codex asks before trusting a project and looks a project up by its exact
 # directory or git root, never an ancestor, so both are trusted here per
-# session. jq quotes each path as a JSON string, which is a valid TOML string.
+# session, each table added once to the persistent config. jq quotes each path
+# as a JSON string, which is a valid TOML string.
 PROJECTS=("$(realpath "${AGENT_PROJECT_DIR:-${PWD}}")")
 if ROOT="$(git -C "${PROJECTS[0]}" rev-parse --show-toplevel 2>/dev/null)" &&
     [[ "${ROOT}" != "${PROJECTS[0]}" ]]; then
     PROJECTS+=("${ROOT}")
 fi
-: >"${HOME}/.codex/config.toml"
+CONFIG="${CODEX_DIR}/config.toml"
+touch "${CONFIG}"
 for project in "${PROJECTS[@]}"; do
-    printf '[projects.%s]\ntrust_level = "trusted"\n\n' \
-        "$(jq -n --arg p "${project}" '$p')" >>"${HOME}/.codex/config.toml"
+    TABLE="[projects.$(jq -n --arg p "${project}" '$p')]"
+    if ! grep -qxF "${TABLE}" "${CONFIG}"; then
+        printf '\n%s\ntrust_level = "trusted"\n' "${TABLE}" >>"${CONFIG}"
+    fi
 done
 
 # /tmp is a host mount so the session's working files are visible from

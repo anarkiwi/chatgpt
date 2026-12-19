@@ -6,8 +6,8 @@
 # /scratch, apt/pip proxy config and the identity's ~/.ssh, ~/.config/gh and
 # ~/.gitconfig are mounted in, and docker is reached through a proxy that keeps
 # the containers a session starts from binding /home (see DOCKER PROXY below).
-# The ChatGPT login in ~/.codex-auth is the only read-write host state under
-# the identity's home; everything else Codex writes is discarded on exit.
+# The identity's ~/.codex (ChatGPT login, sessions, history) is mounted
+# read-write, as a native install would keep it.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -190,13 +190,17 @@ else
     echo "?? ${FLEET_INVENTORY} unreadable, keeping ${FLEET_DIR}" >&2
 fi
 
-# The ChatGPT login belongs to the identity on this host: its refresh token
-# rotates, so sharing one across hosts or identities invalidates it. A
-# directory, not the file, is mounted, because Codex replaces auth.json by
-# rename (see entrypoint.sh); it must exist before docker sees it, or docker
-# creates it root-owned.
-AUTH_DIR="${HOME}/.codex-auth"
-install -d -m 0700 "${AUTH_DIR}"
+# ~/.codex holds the ChatGPT login, which belongs to the identity on this
+# host: its refresh token rotates, so sharing one across hosts or identities
+# invalidates it. The whole directory is mounted because Codex deletes and
+# recreates auth.json there. It must exist before docker sees it, or docker
+# creates it root-owned. A login left in the old ~/.codex-auth is moved in.
+CODEX_DIR="${HOME}/.codex"
+install -d -m 0700 "${CODEX_DIR}"
+if [[ -f "${HOME}/.codex-auth/auth.json" && ! -e "${CODEX_DIR}/auth.json" ]]; then
+    mv "${HOME}/.codex-auth/auth.json" "${CODEX_DIR}/auth.json"
+fi
+rm -rf "${HOME}/.codex-auth"
 
 # A missing bind source becomes a root-owned directory on the host, which for
 # ~/.gitconfig breaks every git call for the account: create the gh config
@@ -280,7 +284,7 @@ docker run --rm -it \
     -v "${PROXY_DIR}:/run/docker-proxy" \
     -v /etc/pip.conf:/etc/pip.conf:ro \
     "${APT_PROXY_MOUNTS[@]}" \
-    -v "${AUTH_DIR}:${AUTH_DIR}" \
+    -v "${CODEX_DIR}:${CODEX_DIR}" \
     -v "${HOME}/.ssh:${HOME}/.ssh:ro" \
     -v "${FLEET_DIR}:/etc/ssh/fleet:ro" \
     -v "${HOME}/.config/gh:${HOME}/.config/gh" \
