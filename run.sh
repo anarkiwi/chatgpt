@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build and run the Codex CLI interactively in a container that *is* the
-# invoking user: one of the shared "claude" (default) or "ansible" identities,
-# whose UID/GID and home directory path carry into the container unchanged.
+# invoking user: one of the agent identities in CHATGPT_USERS ("chatgpt" by
+# default), whose UID/GID and home directory path carry into the container
+# unchanged.
 # /scratch, apt/pip proxy config and the identity's ~/.ssh, ~/.config/gh and
 # ~/.gitconfig are mounted in, and docker is reached through a proxy that keeps
 # the containers a session starts from binding /home (see DOCKER PROXY below).
@@ -11,17 +12,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Only the shared identities qualify: they exist with the same UID/GID on every
-# host, so keys, credentials and file ownership follow the account.
+# Only the agent identities qualify: they exist with the same UID/GID on every
+# host, in the shared "sw" group, so keys, credentials and file ownership
+# follow the account.
 CONTAINER_USER="$(id -un)"
-case "${CONTAINER_USER}" in
-claude | ansible) ;;
-*)
-    echo "!! run.sh must run as claude (default) or ansible, not ${CONTAINER_USER}" >&2
+CHATGPT_USERS="${CHATGPT_USERS:-chatgpt claude ansible}"
+if [[ " ${CHATGPT_USERS} " != *" ${CONTAINER_USER} "* ]]; then
+    echo "!! run.sh must run as one of: ${CHATGPT_USERS}, not ${CONTAINER_USER}" >&2
     exit 1
-    ;;
-esac
+fi
 CONTAINER_UID="$(id -u)"
+# The identity's own home, whatever HOME a sudo left behind: every mount below
+# is under it, and none may land in the invoking user's home.
+HOME="$(getent passwd "${CONTAINER_USER}" | cut -d: -f6)"
+export HOME
 CONTAINER_GID="$(getent group sw | cut -d: -f3)"
 
 IMAGE="${IMAGE:-codex:local}"
@@ -194,6 +198,17 @@ fi
 AUTH_DIR="${HOME}/.codex-auth"
 install -d -m 0700 "${AUTH_DIR}"
 
+# A missing bind source becomes a root-owned directory on the host, which for
+# ~/.gitconfig breaks every git call for the account: create the gh config
+# directory, and mount ~/.gitconfig only when it is a file.
+install -d -m 0700 "${HOME}/.config" "${HOME}/.config/gh"
+GITCONFIG_MOUNT=()
+if [[ -f "${HOME}/.gitconfig" ]]; then
+    GITCONFIG_MOUNT=(-v "${HOME}/.gitconfig:${HOME}/.gitconfig:ro")
+else
+    echo "?? ${HOME}/.gitconfig is not a file, so git in the session has no identity" >&2
+fi
+
 APT_PROXY_MOUNTS=()
 while IFS= read -r -d '' path; do
     APT_PROXY_MOUNTS+=(-v "${path}:${path}:ro")
@@ -269,6 +284,6 @@ docker run --rm -it \
     -v "${HOME}/.ssh:${HOME}/.ssh:ro" \
     -v "${FLEET_DIR}:/etc/ssh/fleet:ro" \
     -v "${HOME}/.config/gh:${HOME}/.config/gh" \
-    -v "${HOME}/.gitconfig:${HOME}/.gitconfig:ro" \
+    "${GITCONFIG_MOUNT[@]}" \
     -w "$(pwd)" \
     "${IMAGE}" "$@"

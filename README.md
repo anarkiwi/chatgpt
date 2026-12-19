@@ -6,11 +6,14 @@ ChatGPT account, running the shared hooks and directives from
 
 ## Use
 
-    ./run.sh                 # build the image, start an interactive codex session
-    ./run.sh <codex args>    # extra args go to codex, e.g. resume --last
-    ./run.sh login --device-auth   # first run per identity per host
+From the repo to work on, under `/scratch`:
 
-Must be run as the shared `claude` (default) or `ansible` identity. Runs the
+    sudo -u chatgpt /path/to/chatgpt/run.sh login --device-auth   # once per identity per host
+    sudo -u chatgpt /path/to/chatgpt/run.sh                       # interactive codex session
+    sudo -u chatgpt /path/to/chatgpt/run.sh resume --last         # extra args go to codex
+
+Must be run as one of the agent identities in `CHATGPT_USERS` (default
+`chatgpt claude ansible`); the dedicated `chatgpt` account is the intended one. Runs the
 latest `codex` release, fetched once for the fleet into
 `/scratch/tmp/codex-dist` and verified against its published sha256, as that
 user with `/scratch`, `~/.ssh` (ro), `~/.config/gh` and `~/.gitconfig` (ro)

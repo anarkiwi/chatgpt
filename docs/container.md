@@ -6,6 +6,19 @@ is the invoking identity, with the same docker proxy, ssh host-key handling,
 [claude](https://github.com/anarkiwi/claude) container; its
 `docs/container.md` covers those in full. This page covers what differs.
 
+## Identity
+
+`run.sh` runs as the invoking user, which must be listed in `CHATGPT_USERS`
+(default `chatgpt claude ansible`): accounts that exist with the same UID on
+every host in the shared `sw` group, so ownership and keys follow the account.
+`chatgpt` is the dedicated account (finf-ansible's `chatgpt_user` role). `HOME`
+is taken from the account database rather than the environment, so a
+`sudo -u` that keeps the caller's `HOME` still mounts the identity's own files.
+`~/.config/gh` is created if missing and `~/.gitconfig` is mounted only when it
+is a file, since docker turns a missing bind source into a root-owned
+directory. The container works in the directory `run.sh` is started from, so
+start it from a repo the identity can read, under `/scratch`.
+
 ## Codex binary
 
 `run.sh` asks the GitHub API for the latest `openai/codex` release and its
