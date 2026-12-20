@@ -111,7 +111,11 @@ test -f "${CODEX_HOME_DIR}/auth.json" && test ! -L "${CODEX_HOME_DIR}/auth.json"
 grep -q "never work in main" "${CODEX_HOME_DIR}/AGENTS.md"
 
 step 9 "the background daemon installs from the packaged CLI and starts"
-codex_run app-server daemon start >/dev/null
-codex_run app-server daemon version | jq -e '.status == "running"' >/dev/null
+docker run --rm -e AGENT_PROJECT_DIR=/proj -v "${OUT}/proj:/proj" -w /proj \
+    -v "${CODEX_HOME_DIR}:/home/claude/.codex" --entrypoint bash "${IMAGE}" -c '
+set -e
+codex app-server daemon start >/dev/null
+codex app-server daemon version | jq -e ".status == \"running\"" >/dev/null
+'
 test -x "${CODEX_HOME_DIR}/packages/app-server-daemon/releases/${VERSION}-${TRIPLE}/bin/codex"
 echo "smoke: ok" >&2
