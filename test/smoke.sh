@@ -51,6 +51,8 @@ set -e
 test -x /usr/local/bin/codex
 test -x /usr/local/bin/pr-wait
 agent-wait --help >/dev/null
+agent-wait list >/dev/null
+/usr/bin/python3 -c "import yaml"
 test -x /usr/local/lib/agent-guards/wait_guard.py
 test -f /usr/local/lib/agent-guards/commits.py
 jq -e ".hooks.PreToolUse | length > 0" /etc/codex/hooks.json >/dev/null
