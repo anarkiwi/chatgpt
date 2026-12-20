@@ -45,7 +45,7 @@ dependabot bumps. From it the image takes:
 | Source in agent-guards | Installed at |
 | --- | --- |
 | `/usr/local/lib/agent-guards/` | same path (guards, `commits.py`, `fleet/known_hosts.py`) |
-| `/usr/local/bin/pr-wait` | same path |
+| `/usr/local/bin/pr-wait`, `/usr/local/bin/agent-wait` | same paths |
 | `/usr/local/share/agent-guards/codex/hooks.json` | `/etc/codex/hooks.json` |
 | `/usr/local/share/agent-guards/codex/AGENTS.md` | same path, copied to `~/.codex/AGENTS.md` at each start |
 
