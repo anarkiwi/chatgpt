@@ -19,18 +19,23 @@ is a file, since docker turns a missing bind source into a root-owned
 directory. The container works in the directory `run.sh` is started from, so
 start it from a repo the identity can read, under `/scratch`.
 
-## Codex binary
+## Codex package
 
 `run.sh` asks the GitHub API for the latest `openai/codex` release and its
-`codex-<arch>-unknown-linux-musl.tar.gz` asset, whose `digest` is the sha256
-the download is checked against. The binary is cached under
+`codex-package-<arch>-unknown-linux-musl.tar.gz` asset, whose `digest` is the
+sha256 the download is checked against. The unpacked package (`bin/`,
+`codex-package.json`, `codex-resources/`, `codex-path/`) is cached under
 
-    /scratch/tmp/codex-dist/<triple>/<version>/codex
+    /scratch/tmp/codex-dist/<triple>/<version>/
 
 staged in a dot-directory and renamed into place only once verified, under an
 `flock`, keeping the newest five. If the API is unreachable the newest cached
 version is used. The directory is passed to the build as the `codex-dist`
-context and copied to `/usr/local/bin/codex`.
+context, copied to `/opt/codex` and linked as `/usr/local/bin/codex`.
+
+The package rather than the bare binary is needed by Codex's background
+daemon, which the TUI starts by default: it installs itself from the package
+into `~/.codex/packages` (one copy per Codex version, pruned by Codex).
 
 ## Shared guards and directives
 
