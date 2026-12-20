@@ -12,11 +12,11 @@ IMAGE="${1:-codex:smoke}"
 OUT="${REPO}/test/out"
 mkdir -p "${OUT}/dist" "${OUT}/proj"
 
-step() { printf '[%d/%d] %s\n' "$1" 8 "$2" >&2; }
+step() { printf '[%d/%d] %s\n' "$1" 9 "$2" >&2; }
 
 step 1 "resolve the latest codex release"
 TRIPLE=x86_64-unknown-linux-musl
-ASSET="codex-${TRIPLE}.tar.gz"
+ASSET="codex-package-${TRIPLE}.tar.gz"
 read -r VERSION SHA < <(curl -fsSL https://api.github.com/repos/openai/codex/releases/latest |
     python3 -c '
 import json, sys
@@ -26,12 +26,12 @@ print(release["tag_name"].removeprefix("rust-v"), digest.removeprefix("sha256:")
 ' "${ASSET}")
 
 step 2 "fetch and verify codex ${VERSION}"
-if [[ ! -x "${OUT}/dist/codex" || "$("${OUT}/dist/codex" --version)" != *" ${VERSION}" ]]; then
+if [[ ! -x "${OUT}/dist/bin/codex" || "$("${OUT}/dist/bin/codex" --version)" != *" ${VERSION}" ]]; then
     curl -fSL --retry 3 --progress-bar -o "${OUT}/${ASSET}" \
         "https://github.com/openai/codex/releases/download/rust-v${VERSION}/${ASSET}"
     echo "${SHA}  ${OUT}/${ASSET}" | sha256sum -c - >/dev/null
-    tar -xzf "${OUT}/${ASSET}" -C "${OUT}"
-    mv "${OUT}/codex-${TRIPLE}" "${OUT}/dist/codex"
+    rm -rf "${OUT}/dist" && mkdir -p "${OUT}/dist"
+    tar -xzf "${OUT}/${ASSET}" -C "${OUT}/dist"
     rm "${OUT}/${ASSET}"
 fi
 
@@ -109,4 +109,9 @@ echo sk-smoke | codex_run login --with-api-key >/dev/null
 codex_run login status >/dev/null
 test -f "${CODEX_HOME_DIR}/auth.json" && test ! -L "${CODEX_HOME_DIR}/auth.json"
 grep -q "never work in main" "${CODEX_HOME_DIR}/AGENTS.md"
+
+step 9 "the background daemon installs from the packaged CLI and starts"
+codex_run app-server daemon start >/dev/null
+codex_run app-server daemon version | jq -e '.status == "running"' >/dev/null
+test -x "${CODEX_HOME_DIR}/packages/app-server-daemon/releases/${VERSION}-${TRIPLE}/bin/codex"
 echo "smoke: ok" >&2

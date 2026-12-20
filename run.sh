@@ -31,9 +31,11 @@ CONTAINER_GID="$(getent group sw | cut -d: -f3)"
 IMAGE="${IMAGE:-codex:local}"
 DOCKER_GID="$(getent group docker | cut -d: -f3)"
 
-# The codex binary is cached on the shared /scratch mount, keyed by platform and
-# version, and handed to the build as a named context, so the first host to see
-# a release fetches it and the rest copy it over the LAN.
+# The packaged codex CLI (bin/, codex-package.json, resources) is cached on the
+# shared /scratch mount, keyed by platform and version, and handed to the build
+# as a named context, so the first host to see a release fetches it and the rest
+# copy it over the LAN. The package, not the bare binary, is what the Codex
+# background daemon installs itself from.
 CODEX_RELEASES=https://api.github.com/repos/openai/codex/releases
 case "$(uname -m)" in
 x86_64) CODEX_TRIPLE=x86_64-unknown-linux-musl ;;
@@ -57,7 +59,7 @@ for CACHE_DIR in "${CODEX_DIST}" "${CODEX_CACHE}"; do
 done
 
 # One API call yields the latest tag and the asset's published sha256 digest.
-ASSET="codex-${CODEX_TRIPLE}.tar.gz"
+ASSET="codex-package-${CODEX_TRIPLE}.tar.gz"
 RELEASE="$(curl -fsSL --max-time 10 "${CODEX_RELEASES}/latest" 2>/dev/null |
     python3 -c '
 import json, sys
@@ -69,17 +71,17 @@ read -r CODEX_VERSION CODEX_SHA <<<"${RELEASE:-}" || true
 if [[ ! "${CODEX_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
     # Unreachable or unparseable: fall back to the newest cached release.
     shopt -s nullglob
-    CACHED=("${CODEX_CACHE}"/*/codex)
+    CACHED=("${CODEX_CACHE}"/*/codex-package.json)
     shopt -u nullglob
     if [[ ${#CACHED[@]} -eq 0 ]]; then
         echo "!! ${CODEX_RELEASES} unreachable and ${CODEX_CACHE} is empty" >&2
         exit 1
     fi
-    CODEX_VERSION="$(printf '%s\n' "${CACHED[@]%/codex}" | sed 's|.*/||' | sort -V | tail -1)"
+    CODEX_VERSION="$(printf '%s\n' "${CACHED[@]%/codex-package.json}" | sed 's|.*/||' | sort -V | tail -1)"
     echo "?? version check failed, using cached codex ${CODEX_VERSION}" >&2
 fi
 
-if [[ ! -x "${CODEX_CACHE}/${CODEX_VERSION}/codex" ]]; then
+if [[ ! -f "${CODEX_CACHE}/${CODEX_VERSION}/codex-package.json" ]]; then
     if [[ ! "${CODEX_SHA:-}" =~ ^[a-f0-9]{64}$ ]]; then
         echo "!! no sha256 digest published for ${ASSET} in codex ${CODEX_VERSION}" >&2
         exit 1
@@ -90,10 +92,10 @@ if [[ ! -x "${CODEX_CACHE}/${CODEX_VERSION}/codex" ]]; then
     # repeated inside because the winner populates the cache while others wait.
     (
         flock 9
-        if [[ ! -x "${CODEX_CACHE}/${CODEX_VERSION}/codex" ]]; then
+        if [[ ! -f "${CODEX_CACHE}/${CODEX_VERSION}/codex-package.json" ]]; then
             echo ">> fetching codex ${CODEX_VERSION} (${CODEX_TRIPLE})" >&2
             # Staged in a dot-directory and renamed only once verified, so no
-            # host ever sees a version directory holding a partial binary.
+            # host ever sees a version directory holding a partial package.
             STAGE="${CODEX_CACHE}/.stage.$$"
             trap 'rm -rf "${STAGE}"' EXIT
             mkdir -p "${STAGE}"
@@ -101,24 +103,28 @@ if [[ ! -x "${CODEX_CACHE}/${CODEX_VERSION}/codex" ]]; then
                 "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/${ASSET}"
             echo "${CODEX_SHA}  ${STAGE}/${ASSET}" | sha256sum -c - >/dev/null
             tar -xzf "${STAGE}/${ASSET}" -C "${STAGE}"
-            mv "${STAGE}/codex-${CODEX_TRIPLE}" "${STAGE}/codex"
             rm "${STAGE}/${ASSET}"
-            chmod 0755 "${STAGE}/codex"
             chmod 2775 "${STAGE}"
+            rm -rf "${CODEX_CACHE:?}/${CODEX_VERSION}"
             mv "${STAGE}" "${CODEX_CACHE}/${CODEX_VERSION}"
 
             # Prune under the lock, only when a new version lands, so a prune
             # never races a fetch or a build copying an older version.
             shopt -s nullglob
-            CACHED=("${CODEX_CACHE}"/*/codex)
+            CACHED=("${CODEX_CACHE}"/*/codex-package.json)
             shopt -u nullglob
-            printf '%s\n' "${CACHED[@]%/codex}" | sed 's|.*/||' | sort -V |
+            printf '%s\n' "${CACHED[@]%/codex-package.json}" | sed 's|.*/||' | sort -V |
                 head -n "-${CODEX_KEEP}" |
                 while read -r stale; do
                     if [[ -n "${stale}" ]]; then
                         rm -rf "${CODEX_CACHE:?}/${stale}"
                     fi
                 done
+            for dir in "${CODEX_CACHE}"/*/; do
+                if [[ ! -f "${dir}codex-package.json" ]]; then
+                    rm -rf "${dir:?}"
+                fi
+            done
         fi
     ) 9>"${LOCK}"
 fi

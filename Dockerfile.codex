@@ -107,11 +107,14 @@ RUN printf '%s\n' \
         > /etc/ssh/ssh_config.d/10-known-hosts.conf \
     && ln -sf /run/docker-proxy/docker.sock /run/docker.sock
 
-# The codex binary arrives from "codex-dist", a named build context run.sh
+# The packaged codex CLI arrives from "codex-dist", a named build context run.sh
 # points at a version-keyed cache on the shared /scratch mount, so a release is
-# downloaded once for the fleet and this layer's cache key is its content.
+# downloaded once for the fleet and this layer's cache key is its content. Codex
+# finds its package (which its background daemon installs from) beside the
+# resolved executable, so PATH gets a symlink into it.
 # hadolint ignore=DL3022
-COPY --from=codex-dist --chmod=0755 codex /usr/local/bin/codex
+COPY --from=codex-dist . /opt/codex
+RUN ln -s /opt/codex/bin/codex /usr/local/bin/codex
 
 # Shared guards and pr-wait. The hook config is a system layer, which Codex
 # treats as managed, so the hooks run without a per-user trust review.
