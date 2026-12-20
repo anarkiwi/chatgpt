@@ -56,6 +56,7 @@ test -f /usr/local/lib/agent-guards/commits.py
 jq -e ".hooks.PreToolUse | length > 0" /etc/codex/hooks.json >/dev/null
 jq -e "[.hooks.PreToolUse[].matcher] | index(\"apply_patch\")" /etc/codex/hooks.json >/dev/null
 grep -q "never work in main" /usr/local/share/agent-guards/codex/AGENTS.md
+grep -qx "terminal_title = \\[\\]" /etc/codex/config.toml
 '
 
 step 5 "deny a commit of unformatted Python through the codex hooks and the git hook"

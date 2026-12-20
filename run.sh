@@ -136,6 +136,16 @@ REPO_NAME="$(basename "$(pwd)")"
 # host's docker ps, including the containers a session starts.
 NAME="codex-${HOST}-${REPO_NAME}"
 
+# The terminal's title is the container name, written here and nowhere else:
+# the client's own title updates are switched off in the image, so a window
+# always says which container it holds, and "(exited)" once it is gone.
+set_title() {
+    if [[ -t 1 ]]; then
+        printf '\033]0;%s\007' "$1"
+    fi
+}
+set_title "${NAME}"
+
 # Resource caps, overridable per host: threads count against --pids-limit, so
 # it scales with cores; memory defaults to host RAM less 1G of headroom.
 PIDS_LIMIT="${PIDS_LIMIT:-$(($(nproc) * 128 > 4096 ? $(nproc) * 128 : 4096))}"
@@ -277,6 +287,7 @@ fi
 # --init reaps orphaned grandchildren; not exec'd, so the trap above stops the
 # docker proxy once the session ends. AGENT_PROJECT_DIR tells the guards which
 # repo the session belongs to, since Codex has no CLAUDE_PROJECT_DIR.
+STATUS=0
 docker run --rm -it \
     --name "${NAME}" \
     --init \
@@ -296,4 +307,6 @@ docker run --rm -it \
     -v "${HOME}/.config/gh:${HOME}/.config/gh" \
     "${GITCONFIG_MOUNT[@]}" \
     -w "$(pwd)" \
-    "${IMAGE}" "$@"
+    "${IMAGE}" "$@" || STATUS=$?
+set_title "${NAME} (exited)"
+exit "${STATUS}"
