@@ -13,7 +13,7 @@
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
 
-FROM ghcr.io/anarkiwi/agent-guards:0.6.0 AS guards
+FROM ghcr.io/anarkiwi/agent-guards:0.7.0 AS guards
 
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE}
@@ -123,9 +123,12 @@ COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/b
 COPY --from=guards /usr/local/share/agent-guards/codex/hooks.json /etc/codex/hooks.json
 COPY --from=guards /usr/local/share/agent-guards/codex/AGENTS.md \
     /usr/local/share/agent-guards/codex/AGENTS.md
-# Every git commit in the container, however it is started, runs the
-# agent-guards pre-commit hook on what it actually records.
-RUN git config --system core.hooksPath /usr/local/lib/agent-guards/git-hooks
+# Every git commit or ref update in the container, however it is started,
+# runs the agent-guards hooks on what it records, and git on PATH is the
+# agent-guards wrapper that keeps those hooks in place.
+RUN git config --system core.hooksPath /usr/local/lib/agent-guards/git-hooks \
+    && ln -sf /usr/local/lib/agent-guards/git-wrapper /usr/local/bin/git \
+    && python3 -m compileall -q /usr/local/lib/agent-guards
 COPY codex-config.toml /etc/codex/config.toml
 
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
