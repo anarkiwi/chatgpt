@@ -43,8 +43,8 @@ if ! "${VENV}/bin/python" -c '' 2>/dev/null; then
 fi
 # shellcheck disable=SC1091
 source "${VENV}/bin/activate"
-if ! python -c 'import numpy, scipy, sklearn, setuptools, wheel' 2>/dev/null; then
-    pip install --quiet setuptools wheel numpy scipy scikit-learn
+if ! python -c 'import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme' 2>/dev/null; then
+    pip install --quiet setuptools wheel numpy scipy scikit-learn pylint pysayme
 fi
 
 # Userspace tooling for whichever host devices are visible (a --privileged host
