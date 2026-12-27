@@ -6,6 +6,12 @@ set -euo pipefail
 # profile.d umask never runs: set it here so writes stay group-writable.
 umask 002
 
+# The builder run.sh passed in, written where buildx reads it.
+BUILDER=/usr/local/lib/agent-guards/fleet/builder.py
+if [[ -x "${BUILDER}" ]]; then
+    "${BUILDER}" seed
+fi
+
 # ~/.codex is the identity's own, mounted from the host: Codex creates, renames
 # and deletes files there (auth.json among them), so only the whole directory
 # persists reliably. The global AGENTS.md is the image's, refreshed each start.
