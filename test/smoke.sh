@@ -48,7 +48,7 @@ docker build --build-arg "UID=$(id -u)" --build-arg "GID=$(id -g)" \
 step 4 "check the installed files"
 docker run --rm --entrypoint bash "${IMAGE}" -c '
 set -e
-test -x /usr/local/bin/codex
+for tool in codex aplay v4l2-ctl lsusb; do command -v "$tool"; done
 test -x /usr/local/bin/pr-wait
 agent-wait --help >/dev/null
 agent-wait list >/dev/null
@@ -59,6 +59,18 @@ jq -e ".hooks.PreToolUse | length > 0" /etc/codex/hooks.json >/dev/null
 jq -e "[.hooks.PreToolUse[].matcher] | index(\"apply_patch\")" /etc/codex/hooks.json >/dev/null
 grep -q "never work in main" /usr/local/share/agent-guards/codex/AGENTS.md
 grep -qx "terminal_title = \\[\\]" /etc/codex/config.toml
+'
+
+docker run --rm --network none --entrypoint bash "${IMAGE}" -c '
+set -eu
+source /usr/local/bin/overlay.sh
+test "$VIRTUAL_ENV" = /tmp/venv
+test ! -w /opt/agent-venv
+python -c "import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme"
+pylint --version
+pip install --no-index --force-reinstall /usr/share/python-wheels/pip-*.whl
+source /usr/local/bin/overlay.sh
+python -c "import pip; assert pip.__file__.startswith(\"/tmp/venv/\")"
 '
 
 step 5 "deny a commit of unformatted Python through the codex hooks and the git hook"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prepare the session's ~/.codex, /tmp, venv and devices, then exec codex.
 set -euo pipefail
+started=${EPOCHREALTIME/./}
 
 # codex is exec'd directly rather than from a login shell, so the image's
 # profile.d umask never runs: set it here so writes stay group-writable.
@@ -41,36 +42,16 @@ done
 # venv. sudo covers root-owned leftovers.
 sudo find /tmp -mindepth 1 -maxdepth 1 ! -name venv -exec rm -rf {} +
 
-# The venv persists inside the /tmp mount: recreate it whenever its
-# interpreter does not run, then activate it.
-VENV="/tmp/venv"
-if ! "${VENV}/bin/python" -c '' 2>/dev/null; then
-    python3 -m venv --clear "${VENV}"
-fi
 # shellcheck disable=SC1091
-source "${VENV}/bin/activate"
-if ! python -c 'import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme' 2>/dev/null; then
-    pip install --quiet setuptools wheel numpy scipy scikit-learn pylint pysayme
-fi
+source /usr/local/bin/overlay.sh
 
-# Userspace tooling for whichever host devices are visible (a --privileged host
-# config passes the host's /dev), then open up their permissions.
-declare -A DEVICE_PACKAGES=(
-    [/dev/snd]=alsa-utils
-    [/dev/video0]=v4l-utils
-    [/dev/bus/usb]=usbutils
-)
-DEVICE_PKGS=()
-for dev in "${!DEVICE_PACKAGES[@]}"; do
-    [[ -e "${dev}" ]] && DEVICE_PKGS+=("${DEVICE_PACKAGES[${dev}]}")
-done
-if [[ ${#DEVICE_PKGS[@]} -gt 0 ]]; then
-    sudo apt-get install -y --no-install-recommends "${DEVICE_PKGS[@]}"
-fi
 for dev in /dev/snd /dev/video0 /dev/ttyACM* /dev/bus/usb; do
     if [[ -e "${dev}" ]]; then
         sudo chmod -R a+rw "${dev}"
     fi
 done
 
+if [[ ${AGENT_TIMING:-0} == 1 ]]; then
+    printf '>> entrypoint: %d ms\n' "$(((${EPOCHREALTIME/./} - started) / 1000))" >&2
+fi
 exec codex "$@"
