@@ -1,7 +1,5 @@
 # Intentionally unpinned apt versions: the image tracks latest by design.
-# Intentionally retained apt lists: the entrypoint apt-get installs
-# device-support packages at container start (no apt-get update available
-# there without them).
+# Keep apt indexes for interactive package installation.
 # USER is a build-arg-driven name (host-UID-matched, see Dockerfile.codex),
 # which hadolint can't statically verify is numeric, hence DL3066. A literal
 # numeric UID isn't a real fix: an explicit numeric GID alongside it drops

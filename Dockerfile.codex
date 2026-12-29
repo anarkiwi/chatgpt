@@ -12,25 +12,13 @@
 # host with a GPU can build on an NVIDIA CUDA image instead; anything derived
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
+ARG AGENT_BASE=agent-base
 
 FROM rust:1.100-slim-bookworm AS rust-tools
 RUN rustup component add rustfmt clippy
 
-FROM ghcr.io/anarkiwi/agent-guards:0.24.0 AS guards
-
 # hadolint ignore=DL3006
-FROM ${BASE_IMAGE}
-
-ARG CONTAINER_USER=claude
-ARG CONTAINER_GROUP=sw
-ARG UID=3001
-ARG GID=3001
-# Must match the host's docker group so the proxied socket is writable.
-ARG DOCKER_GID=998
-# Home directory path: identical to the host, so $HOME-relative bind mounts
-# land in the right place.
-ARG HOME_DIR=/home/claude
-
+FROM ${BASE_IMAGE} AS agent-base
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -47,7 +35,7 @@ RUN sed -i 's|https://|http://|g' \
         python3-pygments python3-yaml python3-packaging \
         libusb-1.0-0-dev libudev-dev libhidapi-dev libftdi1-dev \
         build-essential pkg-config gfortran sudo time black clang-format \
-        util-linux-extra
+        util-linux-extra alsa-utils v4l-utils usbutils
 
 # Docker CLI only (talks to the proxied host daemon socket). Stays on https:
 # download.docker.com redirects http to https.
@@ -69,25 +57,10 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     && apt-get update \
     && apt-get install -y --no-install-recommends gh
 
-# User/group matching the host, reusing the GID if it already exists; the
-# ubuntu image's UID/GID 1000 user is removed so it cannot collide.
-RUN userdel -r ubuntu 2>/dev/null || true; \
-    if ! getent group "${GID}" >/dev/null; then groupadd -g "${GID}" "${CONTAINER_GROUP}"; fi \
-    && useradd -l -m -u "${UID}" -g "${GID}" -d "${HOME_DIR}" -s /bin/bash "${CONTAINER_USER}" \
-    && echo "${CONTAINER_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/"${CONTAINER_USER}" \
-    && chmod 0440 /etc/sudoers.d/"${CONTAINER_USER}" \
-    && install -d -o "${UID}" -g "${GID}" -m 0700 "${HOME_DIR}/.codex"
-
 # Group-writable by default, so what one identity in the shared "sw" group
 # creates stays writable by the other.
 RUN sed -i 's/^UMASK.*/UMASK\t\t002/' /etc/login.defs \
     && echo 'umask 002' > /etc/profile.d/umask.sh
-
-RUN if getent group "${DOCKER_GID}" >/dev/null; then \
-        usermod -aG "$(getent group "${DOCKER_GID}" | cut -d: -f1)" "${CONTAINER_USER}"; \
-    else \
-        groupadd -g "${DOCKER_GID}" docker && usermod -aG docker "${CONTAINER_USER}"; \
-    fi
 
 # Thread pools otherwise size themselves to the host's cores in every process,
 # so parallel test workers multiply into thousands of threads and exhaust
@@ -98,26 +71,6 @@ ENV OMP_NUM_THREADS=2 \
     NUMEXPR_NUM_THREADS=2 \
     NUMBA_NUM_THREADS=2 \
     RAYON_NUM_THREADS=2
-
-# ssh trusts only the fleet known_hosts run.sh keeps in a read-only host
-# directory; the default docker socket path leads to the proxy's socket.
-RUN printf '%s\n' \
-        'Include /etc/ssh/fleet/ssh_config' \
-        'GlobalKnownHostsFile /etc/ssh/fleet/known_hosts' \
-        'UserKnownHostsFile /dev/null' \
-        'StrictHostKeyChecking yes' \
-        'UpdateHostKeys no' \
-        > /etc/ssh/ssh_config.d/10-known-hosts.conf \
-    && ln -sf /run/docker-proxy/docker.sock /run/docker.sock
-
-# The packaged codex CLI arrives from "codex-dist", a named build context run.sh
-# points at a version-keyed cache on the shared /scratch mount, so a release is
-# downloaded once for the fleet and this layer's cache key is its content. Codex
-# finds its package (which its background daemon installs from) beside the
-# resolved executable, so PATH gets a symlink into it.
-# hadolint ignore=DL3022
-COPY --from=codex-dist . /opt/codex
-RUN ln -s /opt/codex/bin/codex /usr/local/bin/codex
 
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
@@ -133,6 +86,37 @@ RUN case "$TARGETARCH" in \
 COPY --from=rust-tools /usr/local/rustup/toolchains/*/ /opt/rust/
 ENV PATH="/opt/rust/bin:${PATH}"
 RUN cargo fmt --version && cargo clippy --version
+
+# Console scripts must use the session interpreter for local imports and installs.
+# hadolint ignore=DL3013
+RUN python3 -m venv /opt/agent-venv \
+    && /opt/agent-venv/bin/pip install --no-cache-dir \
+        setuptools wheel numpy scipy scikit-learn pylint pysayme \
+    && /opt/agent-venv/bin/python -c 'import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme' \
+    && mkdir /opt/agent-tools \
+    && for tool in /opt/agent-venv/bin/*; do \
+        if grep -q '^#!/opt/agent-venv/bin/python' "$tool"; then \
+            sed '1c#!/tmp/venv/bin/python' "$tool" > "/opt/agent-tools/${tool##*/}"; \
+        fi; \
+    done \
+    && chmod 0755 /opt/agent-tools/*
+
+FROM ghcr.io/anarkiwi/agent-guards:0.24.0 AS guards
+
+# hadolint ignore=DL3006
+FROM ${AGENT_BASE}
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# ssh trusts only the fleet known_hosts run.sh keeps in a read-only host
+# directory; the default docker socket path leads to the proxy's socket.
+RUN printf '%s\n' \
+        'Include /etc/ssh/fleet/ssh_config' \
+        'GlobalKnownHostsFile /etc/ssh/fleet/known_hosts' \
+        'UserKnownHostsFile /dev/null' \
+        'StrictHostKeyChecking yes' \
+        'UpdateHostKeys no' \
+        > /etc/ssh/ssh_config.d/10-known-hosts.conf \
+    && ln -sf /run/docker-proxy/docker.sock /run/docker.sock
 
 # Shared guards, agent-wait and pr-wait. The hook config is a system layer, which Codex
 # treats as managed, so the hooks run without a per-user trust review.
@@ -150,7 +134,41 @@ RUN git config --system core.hooksPath /usr/local/lib/agent-guards/git-hooks \
     && python3 -m compileall -q /usr/local/lib/agent-guards
 COPY codex-config.toml /etc/codex/config.toml
 
-COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY --chmod=0755 entrypoint.sh overlay.sh /usr/local/bin/
+
+ARG CONTAINER_USER=claude
+ARG CONTAINER_GROUP=sw
+ARG UID=3001
+ARG GID=3001
+# Must match the host's docker group so the proxied socket is writable.
+ARG DOCKER_GID=998
+# Home directory path: identical to the host, so $HOME-relative bind mounts
+# land in the right place.
+ARG HOME_DIR=/home/claude
+
+# User/group matching the host, reusing the GID if it already exists; the
+# ubuntu image's UID/GID 1000 user is removed so it cannot collide.
+RUN userdel -r ubuntu 2>/dev/null || true; \
+    if ! getent group "${GID}" >/dev/null; then groupadd -g "${GID}" "${CONTAINER_GROUP}"; fi \
+    && useradd -l -m -u "${UID}" -g "${GID}" -d "${HOME_DIR}" -s /bin/bash "${CONTAINER_USER}" \
+    && echo "${CONTAINER_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/"${CONTAINER_USER}" \
+    && chmod 0440 /etc/sudoers.d/"${CONTAINER_USER}" \
+    && install -d -o "${UID}" -g "${GID}" -m 0700 "${HOME_DIR}/.codex"
+
+RUN if getent group "${DOCKER_GID}" >/dev/null; then \
+        usermod -aG "$(getent group "${DOCKER_GID}" | cut -d: -f1)" "${CONTAINER_USER}"; \
+    else \
+        groupadd -g "${DOCKER_GID}" docker && usermod -aG docker "${CONTAINER_USER}"; \
+    fi
+
+# The packaged codex CLI arrives from "codex-dist", a named build context run.sh
+# points at a version-keyed cache on the shared /scratch mount, so a release is
+# downloaded once for the fleet and this layer's cache key is its content. Codex
+# finds its package (which its background daemon installs from) beside the
+# resolved executable, so PATH gets a symlink into it.
+# hadolint ignore=DL3022
+COPY --from=codex-dist . /opt/codex
+RUN ln -s /opt/codex/bin/codex /usr/local/bin/codex
 
 USER ${CONTAINER_USER}
 ENV PATH="${HOME_DIR}/.local/bin:${PATH}"

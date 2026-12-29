@@ -11,6 +11,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/launcher.sh"
 
 # Only the agent identities qualify: they exist with the same UID/GID on every
 # host, in the shared "sw" group, so keys, credentials and file ownership
@@ -28,7 +30,7 @@ HOME="$(getent passwd "${CONTAINER_USER}" | cut -d: -f6)"
 export HOME
 CONTAINER_GID="$(getent group sw | cut -d: -f3)"
 
-IMAGE="${IMAGE:-codex:local}"
+IMAGE="${IMAGE:-codex:local-${CONTAINER_USER}}"
 DOCKER_GID="$(getent group docker | cut -d: -f3)"
 
 # The packaged codex CLI (bin/, codex-package.json, resources) is cached on the
@@ -104,6 +106,7 @@ if [[ ! -f "${CODEX_CACHE}/${CODEX_VERSION}/codex-package.json" ]]; then
             echo "${CODEX_SHA}  ${STAGE}/${ASSET}" | sha256sum -c - >/dev/null
             tar -xzf "${STAGE}/${ASSET}" -C "${STAGE}"
             rm "${STAGE}/${ASSET}"
+            printf '%s\n' "${CODEX_SHA}" >"${STAGE}/.archive-sha256"
             chmod 2775 "${STAGE}"
             rm -rf "${CODEX_CACHE:?}/${CODEX_VERSION}"
             mv "${STAGE}" "${CODEX_CACHE}/${CODEX_VERSION}"
@@ -128,6 +131,17 @@ if [[ ! -f "${CODEX_CACHE}/${CODEX_VERSION}/codex-package.json" ]]; then
         fi
     ) 9>"${LOCK}"
 fi
+
+PACKAGE="${CODEX_CACHE}/${CODEX_VERSION}"
+ARCHIVE_SHA=''
+if [[ -f "${PACKAGE}/.archive-sha256" ]]; then
+    ARCHIVE_SHA=$(<"${PACKAGE}/.archive-sha256")
+    if [[ -n ${CODEX_SHA:-} && ${CODEX_SHA} != "${ARCHIVE_SHA}" ]]; then
+        echo "!! published digest changed for codex ${CODEX_VERSION}" >&2
+        exit 1
+    fi
+fi
+agent_phase release
 
 HOST="$(hostname -s)"
 REPO_NAME="$(basename "$(pwd)")"
@@ -166,15 +180,23 @@ if [[ -f "${HOST_CONFIG}" ]]; then
     source "${HOST_CONFIG}"
 fi
 
-docker build \
+AGENT_BASE=${AGENT_BASE:-agent-base}
+if [[ ${AGENT_BASE} != agent-base && ! ${AGENT_BASE} =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]; then
+    echo "!! AGENT_BASE must be pinned by sha256 digest" >&2
+    exit 1
+fi
+# shellcheck disable=SC2034  # read by launcher.sh
+IMAGE_FILES=(.dockerignore entrypoint.sh overlay.sh codex-config.toml)
+agent_image "${IMAGE}" Dockerfile.codex "${CODEX_TRIPLE}/${CODEX_VERSION}/${ARCHIVE_SHA}" \
+    --build-arg "AGENT_BASE=${AGENT_BASE}" \
     --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
     --build-arg "CONTAINER_USER=${CONTAINER_USER}" \
     --build-arg "UID=${CONTAINER_UID}" \
     --build-arg "GID=${CONTAINER_GID}" \
     --build-arg "DOCKER_GID=${DOCKER_GID}" \
     --build-arg "HOME_DIR=${HOME}" \
-    --build-context "codex-dist=${CODEX_CACHE}/${CODEX_VERSION}" \
-    -t "${IMAGE}" -f "${SCRIPT_DIR}/Dockerfile.codex" "${SCRIPT_DIR}"
+    --build-context "codex-dist=${PACKAGE}"
+agent_phase image
 
 # BUILDER: the identity's remote buildx builder (AGENT_BUILDER, default
 # finf-build) as docker run options, from agent-guards' fleet/builder.py in the
@@ -185,6 +207,8 @@ mapfile -d '' BUILDER_ARGS < <(
     docker run --rm --network none --entrypoint cat "${IMAGE}" \
         /usr/local/lib/agent-guards/fleet/builder.py 2>/dev/null |
         python3 -I - args ${AGENT_BUILDER+"${AGENT_BUILDER}"})
+
+agent_phase builder
 
 # Host-side /tmp per container name, emptied by the entrypoint at startup.
 CONTAINER_DIR="/scratch/tmp/${NAME}"
@@ -247,6 +271,8 @@ if [[ -f /etc/apt/apt.conf ]]; then
     APT_PROXY_MOUNTS+=(-v /etc/apt/apt.conf:/etc/apt/apt.conf:ro)
 fi
 
+agent_phase mounts
+
 # DOCKER PROXY: the session sees only a socket-proxy whose bind-mount allowlist
 # covers the host filesystem except DENY, expanded only along the ancestors of
 # a denied path since the proxy matches binds by prefix. ~/.ssh is re-allowed
@@ -294,6 +320,8 @@ if [[ ! -S "${PROXY_DIR}/docker.sock" ]]; then
     exit 1
 fi
 
+agent_phase proxy
+
 # --init reaps orphaned grandchildren; not exec'd, so the trap above stops the
 # docker proxy once the session ends. AGENT_PROJECT_DIR tells the guards which
 # repo the session belongs to, since Codex has no CLAUDE_PROJECT_DIR.
@@ -306,6 +334,7 @@ docker run --rm -it \
     --dns-search "${DNS_SEARCH}" \
     "${HOST_DOCKER_ARGS[@]}" \
     "${BUILDER_ARGS[@]}" \
+    -e "AGENT_TIMING=${AGENT_TIMING:-0}" \
     -e "AGENT_PROJECT_DIR=$(pwd)" \
     -v "/scratch/tmp/${NAME}:/tmp" \
     -v /scratch:/scratch \

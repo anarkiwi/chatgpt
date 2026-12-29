@@ -13,7 +13,7 @@ if [[ "${1:-}" != --inside ]]; then
         python:3.12-slim bash /repo/test/builder.sh --inside
 fi
 
-STEPS=4
+STEPS=6
 step() { printf '[%d/%d] %s\n' "$1" "${STEPS}" "$2"; }
 fail() {
     echo "!! $1" >&2
@@ -29,7 +29,21 @@ cat >/usr/local/bin/docker <<'STUB'
 import os, socket, sys
 
 argv = sys.argv[1:]
-if "cat" in argv:
+image = "sha256:" + "f" * 64
+if argv[0] == "build":
+    assert "--pull" in argv
+    label = [a.split("=", 1)[1] for a in argv if a.startswith("io.anarkiwi.agent.")]
+    with open("/tmp/labels", "w", encoding="utf-8") as out:
+        print(image, *label, file=out)
+    with open("/tmp/builds", "a", encoding="utf-8") as out:
+        print(argv[argv.index("-t") + 1], file=out)
+    with open(argv[argv.index("--iidfile") + 1], "w", encoding="utf-8") as out:
+        print(image, file=out)
+elif argv[:2] == ["image", "inspect"]:
+    if not os.path.exists("/tmp/labels"):
+        sys.exit(1)
+    print(open("/tmp/labels", encoding="utf-8").read())
+elif "cat" in argv:
     if not os.path.exists("/tmp/builder.py"):
         sys.exit("cat: no such file")
     sys.stdout.write(open("/tmp/builder.py", encoding="utf-8").read())
@@ -48,11 +62,13 @@ for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
 done
 chmod -R a+rwX /scratch
 install -d -m 0777 /tmp/project
+mkdir /tmp/launcher
+cp /repo/{*.sh,Dockerfile.*,.dockerignore,codex-config.toml} /tmp/launcher/
 echo 'open("/tmp/imported", "w")' >/tmp/project/json.py
 
 session() {
     rm -f /tmp/session.args
-    (cd /tmp/project && runuser -u chatgpt -- env HOME=/home/chatgpt "$@" /repo/run.sh) \
+    (cd /tmp/project && runuser -u chatgpt -- env HOME=/home/chatgpt "$@" /tmp/launcher/run.sh) \
         >/tmp/run.log 2>&1 || fail "run.sh $* failed"
     tr '\0' '\n' </tmp/session.args
 }
@@ -82,7 +98,28 @@ step 3 "AGENT_BUILDER names another builder, or none"
 has "$(session AGENT_BUILDER=other)" 'BUILDER_STUB=["args", "other"]' || fail "name not passed"
 has "$(session AGENT_BUILDER=)" 'BUILDER_STUB=["args", ""]' || fail "empty name not passed"
 
-step 4 "the entrypoint seeds the builder"
+step 4 "reuse the immutable image only while its build inputs match"
+[[ $(cat /tmp/builds) == codex:local-chatgpt ]] || fail "expected one identity build"
+has "${args}" "sha256:$(printf 'f%.0s' {1..64})" || fail "session lost the image ID"
+session AGENT_TIMING=1 >/dev/null
+grep -q 'image: .* ms' /tmp/run.log || fail "missing phase timings"
+session BASE_IMAGE=ubuntu:changed >/dev/null
+session BASE_IMAGE=ubuntu:changed AGENT_REBUILD=1 >/dev/null
+sed -i 's/ [0-9]*$/ 1/' /tmp/labels
+session BASE_IMAGE=ubuntu:changed >/dev/null
+[[ $(wc -l </tmp/builds) == 4 ]] || fail "incorrect refresh count"
+
+step 5 "client release and base digest invalidate the image"
+for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+    install -D /dev/null "/scratch/tmp/codex-dist/${triple}/1.2.4/codex-package.json"
+done
+session BASE_IMAGE=ubuntu:changed >/dev/null
+session BASE_IMAGE=ubuntu:changed AGENT_BASE="base@sha256:$(printf 'a%.0s' {1..64})" >/dev/null
+echo '# changed' >>/tmp/launcher/entrypoint.sh
+session BASE_IMAGE=ubuntu:changed AGENT_BASE="base@sha256:$(printf 'a%.0s' {1..64})" >/dev/null
+[[ $(wc -l </tmp/builds) == 7 ]] || fail "stale image"
+
+step 6 "the entrypoint seeds the builder"
 install -d /usr/local/lib/agent-guards/fleet
 printf '#!/bin/sh\necho "$@" >/tmp/seeded\n' >/usr/local/lib/agent-guards/fleet/builder.py
 chmod +x /usr/local/lib/agent-guards/fleet/builder.py

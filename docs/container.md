@@ -1,6 +1,6 @@
 # Container
 
-`run.sh` builds `Dockerfile.codex` and runs the Codex CLI in a container that
+`run.sh` builds or reuses the image from `Dockerfile.codex` and runs the Codex CLI in a container that
 is the invoking identity, with the same docker proxy, ssh host-key handling,
 `/tmp` mount, venv, device setup, resource caps and per-host config as the
 [claude](https://github.com/anarkiwi/claude) container; its
@@ -18,6 +18,22 @@ is taken from the account database rather than the environment, so a
 is a file, since docker turns a missing bind source into a root-owned
 directory. The container works in the directory `run.sh` is started from, so
 start it from a repo the identity can read, under `/scratch`.
+
+## Startup
+
+The default tag is `codex:local-<user>`. The launcher checks image labels for
+the build arguments, Dockerfile, copied files, platform and client release.
+It runs every session command with the selected immutable image ID. A changed
+input or an image older than `AGENT_REFRESH_HOURS` (default 24) triggers
+`docker build --pull`. Set `AGENT_REBUILD=1` to request that build immediately.
+Docker can reuse unchanged layers. Set `AGENT_TIMING=1` for phase timings.
+
+The `agent-base` stage includes the compiler toolchains, device utilities and
+Python dependencies. Set `AGENT_BASE` to a compatible image pinned by
+`@sha256:<digest>` to use a prebuilt stage. GPU hosts require a matching
+CUDA base. The session activates a writable `/tmp/venv` that persists between
+launches. Packages installed there take precedence over the root-owned
+`/opt/agent-venv` packages. Startup needs no package downloads in the container.
 
 ## Codex package
 
