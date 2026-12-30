@@ -17,7 +17,9 @@ step() { printf '[%d/%d] %s\n' "$1" 9 "$2" >&2; }
 step 1 "resolve the latest codex release"
 TRIPLE=x86_64-unknown-linux-musl
 ASSET="codex-package-${TRIPLE}.tar.gz"
-read -r VERSION SHA < <(curl -fsSL https://api.github.com/repos/openai/codex/releases/latest |
+api_headers=()
+if [[ -n ${GH_TOKEN:-} ]]; then api_headers=(-H "Authorization: Bearer ${GH_TOKEN}"); fi
+read -r VERSION SHA < <(curl -fsS "${api_headers[@]}" https://api.github.com/repos/openai/codex/releases/latest |
     python3 -c '
 import json, sys
 release = json.load(sys.stdin)
