@@ -247,6 +247,7 @@ fi
 # creates it root-owned. A login left in the old ~/.codex-auth is moved in.
 CODEX_DIR="${HOME}/.codex"
 install -d -m 0700 "${CODEX_DIR}"
+agent_daemon_mounts "${CODEX_DIR}" "${CODEX_DIR}" "${NAME}"
 if [[ -f "${HOME}/.codex-auth/auth.json" && ! -e "${CODEX_DIR}/auth.json" ]]; then
     mv "${HOME}/.codex-auth/auth.json" "${CODEX_DIR}/auth.json"
 fi
@@ -342,6 +343,7 @@ docker run --rm -it \
     -v /etc/pip.conf:/etc/pip.conf:ro \
     "${APT_PROXY_MOUNTS[@]}" \
     -v "${CODEX_DIR}:${CODEX_DIR}" \
+    "${DAEMON_MOUNTS[@]}" \
     -v "${HOME}/.ssh:${HOME}/.ssh:ro" \
     -v "${FLEET_DIR}:/etc/ssh/fleet:ro" \
     -v "${HOME}/.config/gh:${HOME}/.config/gh" \

@@ -53,6 +53,16 @@ The package rather than the bare binary is needed by Codex's background
 daemon, which the TUI starts by default: it installs itself from the package
 into `~/.codex/packages` (one copy per Codex version, pruned by Codex).
 
+## Background server and remote control
+
+Each container has its own PID namespace. To let `/rc` verify the local server,
+`run.sh` mounts `app-server-daemon` and `app-server-control` from
+`~/.codex/containers/<container-name>/` over the corresponding directories in
+`~/.codex`. This keeps PID records, locks and control sockets separate.
+The remote control preference persists across launches with the same container
+name. Containers on the same host still share the identity's login, packages
+and conversation history.
+
 ## Shared guards and directives
 
 The `guards` stage is `ghcr.io/anarkiwi/agent-guards:<version>`, which

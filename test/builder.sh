@@ -77,6 +77,11 @@ has() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 step 1 "an image without fleet/builder.py adds nothing"
 args="$(session)"
+home=/home/chatgpt/.codex
+for dir in app-server-daemon app-server-control; do
+    mount="${home}/containers/codex-$(hostname -s)-project/${dir}:${home}/${dir}"
+    has "${args}" $'-v\n'"${mount}" || fail "missing daemon mount: ${mount}"
+done
 if grep -q BUILDER_STUB <<<"${args}" || grep -qi builder /tmp/run.log; then
     fail "a builder appeared from an image without the script"
 fi
