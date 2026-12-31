@@ -12,6 +12,17 @@ agent_phase() {
     fi
 }
 
+# Each PID namespace needs its own daemon records and control socket.
+agent_daemon_mounts() {
+    local home=$1 target=$2 state="$1/containers/$3" dir
+    install -d -m 0700 "${home}/containers" "${state}"
+    DAEMON_MOUNTS=()
+    for dir in app-server-daemon app-server-control; do
+        install -d -m 0700 "${home}/${dir}" "${state}/${dir}"
+        DAEMON_MOUNTS+=(-v "${state}/${dir}:${target}/${dir}")
+    done
+}
+
 # Pin the ID for all session commands, even if another launch retags the image.
 agent_image() {
     local tag=$1 dockerfile=$2 client=$3
