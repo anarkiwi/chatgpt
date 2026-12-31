@@ -58,16 +58,21 @@ into `~/.codex/packages` (one copy per Codex version, pruned by Codex).
 Launch with `run.sh` and enable remote control with `/rc` in the intended
 session. Select its container hostname in ChatGPT Remote. A new name requires
 its own opt-in. Existing containers pick up launcher changes on recreation.
-To carry a conversation across the change, finish the turn, exit the old
-client and run `run.sh resume <thread-id>` from the same project.
+The first normal prompt saves a conversation for the mobile list.
 
-Each name keeps its control socket, daemon settings, installation ID and
-SQLite databases under `~/.codex/containers/<container-name>/`.
-`CODEX_SQLITE_HOME` selects the private databases, including the remote
-registration. The account login, packages, conversation files and writer
-locks remain shared. A thread visible on multiple hosts in Remote can only
-be controlled through the daemon that has it open. Use the same container
-name to retain database-only state such as queued messages and pins.
+Each container name keeps its daemon settings, installation ID, database,
+active and archived conversations and writer locks in
+`~/.codex/containers/<container-name>/`. The launcher sets
+`CODEX_SQLITE_HOME` to its `history` subdirectory and mounts the matching
+conversation directories. The login and packages stay shared. This separates
+project lists in Remote. It is not a security boundary between projects.
+
+Sessions created before isolation remain in the account home. To migrate a
+thread, first exit the old session and check that its entire family is idle.
+Move its rollout files under the new `history` directory, preserving their
+paths relative to `~/.codex` (including `sessions/` or `archived_sessions/`).
+Run `run.sh resume <thread-id>` from the same project. Recheck pins, queues
+and goals because moving rollouts does not transfer SQLite-only metadata.
 
 ## Shared guards and directives
 

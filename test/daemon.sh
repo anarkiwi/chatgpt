@@ -24,8 +24,13 @@ for name in first second; do
     id="$(docker run -di --rm --init --network none --entrypoint cat \
         -v "${home}:${target}" "${DAEMON_MOUNTS[@]}" "${image}")"
     containers+=("${id}")
+    for dir in sessions archived_sessions thread-writer-locks; do
+        docker exec "${id}" sh -ec 'test ! -e "$1/probe"; touch "$1/probe"' _ "${target}/${dir}"
+        test -f "${home}/containers/${name}/history/${dir}/probe"
+        test ! -e "${home}/${dir}/probe"
+    done
     docker exec "${id}" codex app-server daemon start >/dev/null
-    test -s "${home}/containers/${name}/sqlite/state_5.sqlite"
+    test -s "${home}/containers/${name}/history/state_5.sqlite"
     test -s "${home}/containers/${name}/installation_id"
     test "$(docker exec "${id}" hostname)" = "${name}"
 done
