@@ -55,13 +55,19 @@ into `~/.codex/packages` (one copy per Codex version, pruned by Codex).
 
 ## Background server and remote control
 
-Each container has its own PID namespace. To let `/rc` verify the local server,
-`run.sh` mounts `app-server-daemon` and `app-server-control` from
-`~/.codex/containers/<container-name>/` over the corresponding directories in
-`~/.codex`. This keeps PID records, locks and control sockets separate.
-The remote control preference persists across launches with the same container
-name. Containers on the same host still share the identity's login, packages
-and conversation history.
+Launch with `run.sh` and enable remote control with `/rc` in the intended
+session. Select its container hostname in ChatGPT Remote. A new name requires
+its own opt-in. Existing containers pick up launcher changes on recreation.
+To carry a conversation across the change, finish the turn, exit the old
+client and run `run.sh resume <thread-id>` from the same project.
+
+Each name keeps its control socket, daemon settings, installation ID and
+SQLite databases under `~/.codex/containers/<container-name>/`.
+`CODEX_SQLITE_HOME` selects the private databases, including the remote
+registration. The account login, packages, conversation files and writer
+locks remain shared. A thread visible on multiple hosts in Remote can only
+be controlled through the daemon that has it open. Use the same container
+name to retain database-only state such as queued messages and pins.
 
 ## Shared guards and directives
 

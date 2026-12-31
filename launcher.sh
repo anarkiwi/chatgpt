@@ -12,11 +12,19 @@ agent_phase() {
     fi
 }
 
-# Each PID namespace needs its own daemon records and control socket.
+# Keep the daemon, enrollment database and installation ID together.
 agent_daemon_mounts() {
     local home=$1 target=$2 state="$1/containers/$3" dir
     install -d -m 0700 "${home}/containers" "${state}"
-    DAEMON_MOUNTS=()
+    install -d -m 0700 "${state}/sqlite"
+    for dir in "${home}" "${state}"; do
+        (umask 077; : >>"${dir}/installation_id")
+    done
+    DAEMON_MOUNTS=(
+        --hostname "${3//_/-}"
+        -e "CODEX_SQLITE_HOME=${target}/containers/$3/sqlite"
+        -v "${state}/installation_id:${target}/installation_id"
+    )
     for dir in app-server-daemon app-server-control; do
         install -d -m 0700 "${home}/${dir}" "${state}/${dir}"
         DAEMON_MOUNTS+=(-v "${state}/${dir}:${target}/${dir}")
